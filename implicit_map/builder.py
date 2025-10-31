@@ -1,0 +1,373 @@
+"""implicit_map.builder
+-----------------------
+
+Core logic for building an "implicit knowledge" map from an Obsidian vault.
+
+This module provides a class, :class:`ImplicitMapBuilder`, which handles
+reading markdown files from an Obsidian vault, extracting existing
+wikilinks, generating semantic embeddings via sentence-transformers,
+identifying semantically similar note pairs that are not already linked,
+reducing dimensionality to lay out notes on a 2D plane, and finally
+assembling an Obsidian Canvas JSON representation of the discovered
+"hidden" relationships. The resulting `.canvas` file can be opened in
+Obsidian to explore clusters of notes and potential new connections.
+
+Example usage:
+
+    from implicit_map.builder import ImplicitMapBuilder
+
+    builder = ImplicitMapBuilder(vault_dir="./my-vault")
+    result = builder.build_canvas_file("./implicit-map.canvas")
+    print(f"Generated canvas with {result['notes']} notes and {result['edges']} edges")
+
+The builder is configurable via parameters such as `top_k` for
+determining how many similar neighbors to consider, `node_size` for
+Canvas node sizing, `random_state` for reproducibility in layout, and
+`model_name` for swapping out the embedding model.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import pathlib
+import re
+from typing import Dict, List, Tuple
+
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
+
+
+class ImplicitMapBuilder:
+    """Build an implicit semantic map from an Obsidian vault.
+
+    Parameters
+    ----------
+    vault_dir: str
+        The root directory of the Obsidian vault to scan. All `.md`
+        files beneath this directory will be processed.
+    top_k: int, optional
+        For each note, how many similar-but-not-linked neighbors to
+        consider when adding semantic edges. Defaults to 5.
+    node_size: tuple of int, optional
+        Width and height of the nodes on the Canvas in pixels. Defaults
+        to (300, 200).
+    random_state: int, optional
+        Seed for random number generators used in dimensionality
+        reduction. Setting this ensures reproducible layouts. Defaults
+        to 42.
+    max_chars: int, optional
+        Maximum number of characters from each note to embed. Longer
+        notes will be truncated to this length. Defaults to 4000.
+    model_name: str, optional
+        The name of the sentence-transformers model to use for
+        embeddings. Defaults to "sentence-transformers/all-MiniLM-L6-v2".
+    """
+
+    def __init__(
+        self,
+        vault_dir: str,
+        top_k: int = 5,
+        node_size: Tuple[int, int] = (300, 200),
+        random_state: int = 42,
+        max_chars: int = 4000,
+        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+    ) -> None:
+        self.vault_dir = os.path.abspath(vault_dir)
+        self.top_k = top_k
+        self.node_size = node_size
+        self.random_state = random_state
+        self.max_chars = max_chars
+        self.model = SentenceTransformer(model_name)
+
+    # ---------- Vault scanning and wikilink extraction ----------
+
+    @staticmethod
+    def _normalize_note_name(path: str) -> str:
+        """Normalise a note's path to a canonical lowercase identifier.
+
+        Obsidian notes are usually referenced by their file name without
+        extension. We convert the stem to lowercase and strip whitespace
+        to obtain a simple ID for internal use.
+
+        Parameters
+        ----------
+        path: str
+            Relative or absolute path to a markdown file.
+
+        Returns
+        -------
+        str
+            A lowercase canonical identifier.
+        """
+        stem = pathlib.Path(path).stem
+        return stem.strip().lower()
+
+    @staticmethod
+    def _extract_wikilinks(md_text: str) -> List[str]:
+        """Extract wikilink targets from markdown text.
+
+        Finds all occurrences of `[[...]]` in the text. For links with
+        display aliases like `[[foo|bar]]`, only the target (`foo`) is
+        returned. The result is normalised to lowercase.
+
+        Parameters
+        ----------
+        md_text: str
+            The markdown content of a note.
+
+        Returns
+        -------
+        list[str]
+            A list of wikilink target names in lowercase.
+        """
+        out: List[str] = []
+        for match in WIKILINK_RE.finditer(md_text):
+            target = match.group(1).strip()
+            if "|" in target:
+                target = target.split("|", 1)[0].strip()
+            out.append(target.lower())
+        return out
+
+    def load_vault(self) -> Dict[str, Dict]:
+        """Scan the vault directory for markdown files and load their contents.
+
+        This method reads all `.md` files under `vault_dir`, extracting
+        the file's relative path, title (file stem), truncated text,
+        and any wikilinks present. Notes are keyed by a canonical
+        identifier derived from the file name.
+
+        Returns
+        -------
+        dict
+            A mapping from note ID to a dictionary containing note
+            metadata and content.
+        """
+        notes: Dict[str, Dict] = {}
+        for root, _, files in os.walk(self.vault_dir):
+            for filename in files:
+                if not filename.endswith(".md"):
+                    continue
+                full_path = os.path.join(root, filename)
+                relative = os.path.relpath(full_path, self.vault_dir).replace("\\", "/")
+                with open(full_path, "r", encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+                links = set(self._extract_wikilinks(text))
+                canonical_id = self._normalize_note_name(relative)
+                truncated = text[: self.max_chars]
+                notes[canonical_id] = {
+                    "path": relative,
+                    "title": pathlib.Path(relative).stem,
+                    "text": truncated,
+                    "links": links,
+                }
+        return notes
+
+    # ---------- Embedding and similarity ----------
+
+    def embed_notes(self, notes: Dict[str, Dict]) -> Dict[str, np.ndarray]:
+        """Compute sentence embeddings for each note using the chosen model.
+
+        Parameters
+        ----------
+        notes: dict
+            A mapping from note IDs to note metadata and content.
+
+        Returns
+        -------
+        dict
+            A mapping from note ID to its embedding vector.
+        """
+        note_ids = list(notes.keys())
+        contents = [notes[nid]["text"] for nid in note_ids]
+        embeddings = self.model.encode(contents, convert_to_numpy=True, show_progress_bar=False)
+        return {nid: emb for nid, emb in zip(note_ids, embeddings)}
+
+    @staticmethod
+    def _cosine_sim_matrix(vecs: np.ndarray) -> np.ndarray:
+        """Compute the full cosine similarity matrix for a set of vectors."""
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms[norms == 0] = 1e-9
+        normed = vecs / norms
+        return np.dot(normed, normed.T)
+
+    def build_candidate_edges(
+        self,
+        notes: Dict[str, Dict],
+        embeddings: Dict[str, np.ndarray],
+    ) -> List[Tuple[str, str, float]]:
+        """Identify semantically similar note pairs that are not yet linked.
+
+        For each note, we find its `top_k` most similar notes based on
+        cosine similarity. If two notes already reference each other
+        through a wikilink, the edge is discarded. To avoid duplicate
+        edges, we canonicalize pairs in lexicographic order and keep
+        only the strongest score for each unique pair.
+
+        Parameters
+        ----------
+        notes: dict
+            Mapping of note metadata and content.
+        embeddings: dict
+            Mapping of note IDs to embedding vectors.
+
+        Returns
+        -------
+        list of tuple
+            Each tuple contains (note_a, note_b, similarity_score).
+        """
+        note_ids = list(notes.keys())
+        vectors = np.stack([embeddings[nid] for nid in note_ids], axis=0)
+        sim_matrix = self._cosine_sim_matrix(vectors)
+        edges: List[Tuple[str, str, float]] = []
+
+        for i, src_id in enumerate(note_ids):
+            sims = sim_matrix[i]
+            # Indices sorted by descending similarity
+            sorted_indices = np.argsort(-sims)
+            picked = 0
+            for j in sorted_indices:
+                if j == i:
+                    continue
+                dst_id = note_ids[j]
+                # Skip if already linked (in either direction)
+                if (dst_id in notes[src_id]["links"]) or (src_id in notes[dst_id]["links"]):
+                    continue
+                score = float(sims[j])
+                edges.append((src_id, dst_id, score))
+                picked += 1
+                if picked >= self.top_k:
+                    break
+        # Deduplicate edges by treating (a,b) and (b,a) as the same
+        unique: Dict[Tuple[str, str], Tuple[str, str, float]] = {}
+        for a, b, s in edges:
+            key = tuple(sorted([a, b]))
+            if key not in unique or s > unique[key][2]:
+                unique[key] = (a, b, s)
+        return list(unique.values())
+
+    # ---------- Dimensionality reduction ----------
+
+    def _reduce_dimensionality(self, vecs: np.ndarray) -> np.ndarray:
+        """Reduce high-dimensional vectors to 2D using UMAP or PCA."""
+        if vecs.shape[0] == 0:
+            return np.zeros((0, 2))
+        if vecs.shape[0] == 1:
+            return np.zeros((1, 2))
+        # Try UMAP first
+        try:
+            import umap  # type: ignore
+
+            reducer = umap.UMAP(n_components=2, random_state=self.random_state)
+            coords = reducer.fit_transform(vecs)
+            return coords
+        except Exception:
+            pass
+        # Fall back to PCA
+        try:
+            from sklearn.decomposition import PCA  # type: ignore
+
+            pca = PCA(n_components=2, random_state=self.random_state)
+            coords = pca.fit_transform(vecs)
+            return coords
+        except Exception as e:
+            raise RuntimeError(
+                "Failed to perform dimensionality reduction. Ensure `umap-learn` or"
+                " `scikit-learn` is installed."
+            ) from e
+
+    def compute_layout(self, embeddings: Dict[str, np.ndarray]) -> Dict[str, Tuple[float, float]]:
+        """Compute 2D coordinates for each note based on its embedding."""
+        note_ids = list(embeddings.keys())
+        if not note_ids:
+            return {}
+        vecs = np.stack([embeddings[nid] for nid in note_ids], axis=0)
+        raw2d = self._reduce_dimensionality(vecs)  # (N,2)
+        xs = raw2d[:, 0]
+        ys = raw2d[:, 1]
+
+        def normalize(arr: np.ndarray, scale: float = 500.0) -> np.ndarray:
+            lo = float(np.min(arr))
+            hi = float(np.max(arr))
+            if math.isclose(lo, hi):
+                return np.zeros_like(arr)
+            return (arr - lo) / (hi - lo) * (2 * scale) - scale
+
+        norm_x = normalize(xs, scale=500.0)
+        norm_y = normalize(ys, scale=500.0)
+        coords: Dict[str, Tuple[float, float]] = {}
+        for nid, x, y in zip(note_ids, norm_x, norm_y):
+            coords[nid] = (float(x), float(y))
+        return coords
+
+    # ---------- Canvas generation ----------
+
+    def build_canvas_json(
+        self,
+        notes: Dict[str, Dict],
+        coords: Dict[str, Tuple[float, float]],
+        edges: List[Tuple[str, str, float]],
+    ) -> Dict:
+        """Assemble the Obsidian Canvas JSON structure."""
+        nodes_json = []
+        for nid, note in notes.items():
+            x, y = coords.get(nid, (0.0, 0.0))
+            node_obj = {
+                "id": f"note://{nid}",
+                "type": "file",
+                "file": note["path"],  # relative to vault
+                "x": x,
+                "y": y,
+                "width": self.node_size[0],
+                "height": self.node_size[1],
+            }
+            nodes_json.append(node_obj)
+        edges_json = []
+        for a, b, score in edges:
+            edges_json.append(
+                {
+                    "fromNode": f"note://{a}",
+                    "toNode": f"note://{b}",
+                    "label": f"semantic-near (cos={score:.2f}, not linked yet)",
+                }
+            )
+        return {"nodes": nodes_json, "edges": edges_json}
+
+    # ---------- Top-level API ----------
+
+    def build_canvas_file(self, output_path: str) -> Dict[str, object]:
+        """Generate a Canvas file from the vault and write it to disk.
+
+        This orchestrates the entire pipeline: scanning the vault,
+        embedding notes, finding candidate edges, computing layout,
+        constructing the JSON, and writing it to `output_path`.
+
+        Parameters
+        ----------
+        output_path: str
+            File path where the `.canvas` JSON should be written.
+
+        Returns
+        -------
+        dict
+            Summary information containing the number of notes, number
+            of edges, and the path of the written file.
+        """
+        notes = self.load_vault()
+        if len(notes) == 0:
+            raise RuntimeError("No markdown files found in the provided vault.")
+        embeddings = self.embed_notes(notes)
+        coords = self.compute_layout(embeddings)
+        cand_edges = self.build_candidate_edges(notes, embeddings)
+        canvas_json = self.build_canvas_json(notes, coords, cand_edges)
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        with open(output_path, "w", encoding="utf-8") as fh:
+            json.dump(canvas_json, fh, ensure_ascii=False, indent=2)
+        return {
+            "notes": len(notes),
+            "edges": len(cand_edges),
+            "output": output_path,
+        }

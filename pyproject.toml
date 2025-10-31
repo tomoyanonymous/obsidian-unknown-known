@@ -1,0 +1,38 @@
+[project]
+name = "implicit-map"
+version = "0.1.0"
+description = "Generate a semantic 'implicit knowledge' canvas map from an Obsidian vault."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Your Name" }
+]
+
+# Specify the minimum Python version.
+requires-python = ">=3.10"
+
+# Core dependencies required to run the project. These include numerical
+# libraries, dimensionality reduction tools, and the transformer model for
+# generating embeddings. Adjust these as needed for your environment.
+dependencies = [
+    "numpy",
+    "scikit-learn",
+    "umap-learn",
+    "sentence-transformers",
+]
+
+[project.optional-dependencies]
+# Development dependencies used for formatting and linting. These are optional
+# and can be installed via `uv pip install .[dev]` if you want to use them.
+dev = [
+    "black",
+    "ruff",
+]
+
+# Define an entry point for the CLI. Installing the package and running
+# `implicit-map` will execute the main function in `implicit_map/cli.py`.
+[project.scripts]
+implicit-map = "implicit_map.cli:main"
+
+[tool.uv]
+# Additional uv configuration can be placed here if needed in the future.

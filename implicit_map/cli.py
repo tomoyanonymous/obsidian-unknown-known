@@ -1,0 +1,56 @@
+"""Command-line interface for generating an implicit knowledge map.
+
+This module defines a CLI entry point that allows users to run the
+implicit knowledge map generator directly from the command line. The
+CLI accepts arguments such as the vault directory, output file path,
+and other optional parameters, instantiates an :class:`ImplicitMapBuilder`,
+and triggers the map generation. When installed via pip or uv, this
+module is exposed as the `implicit-map` console script defined in
+pyproject.toml.
+"""
+
+import argparse
+
+from .builder import ImplicitMapBuilder
+
+
+def main() -> None:
+    """Entry point for the implicit-map CLI."""
+    parser = argparse.ArgumentParser(
+        description="Generate an implicit semantic map (.canvas) from an Obsidian vault."
+    )
+    parser.add_argument(
+        "--vault",
+        required=True,
+        help="Path to the root of the Obsidian vault.",
+    )
+    parser.add_argument(
+        "--out",
+        default="implicit-map.canvas",
+        help="Path to the output canvas file (defaults to implicit-map.canvas).",
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=5,
+        help="Number of nearest neighbors to consider for each note.",
+    )
+    parser.add_argument(
+        "--model",
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        help="SentenceTransformer model to use for embeddings.",
+    )
+    args = parser.parse_args()
+    builder = ImplicitMapBuilder(
+        vault_dir=args.vault,
+        top_k=args.top_k,
+        model_name=args.model,
+    )
+    result = builder.build_canvas_file(args.out)
+    print(
+        f"Generated canvas with {result['notes']} notes and {result['edges']} edges at {result['output']}"
+    )
+
+
+if __name__ == "__main__":
+    main()
