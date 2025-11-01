@@ -17,7 +17,7 @@ Example usage:
     from implicit_map.builder import ImplicitMapBuilder
 
     builder = ImplicitMapBuilder(vault_dir="./my-vault")
-    result = builder.build_canvas_file("./implicit-map.canvas")
+    result = builder.build_canvas_file("./obsidian-unknown-knowns.canvas")
     print(f"Generated canvas with {result['notes']} notes and {result['edges']} edges")
 
 The builder is configurable via parameters such as `top_k` for
@@ -76,6 +76,7 @@ class ImplicitMapBuilder:
         vault_dir: str,
         top_k: int = 5,
         node_size: Tuple[int, int] = (250, 60),
+        node_height_range: Tuple[int, int] = (60, 200),
         random_state: int = 42,
         max_chars: int = 4000,
         min_chars: int = 100,
@@ -90,6 +91,7 @@ class ImplicitMapBuilder:
         self.vault_dir = os.path.abspath(vault_dir)
         self.top_k = top_k
         self.node_size = node_size
+        self.node_height_range = node_height_range
         self.random_state = random_state
         self.max_chars = max_chars
         self.min_chars = min_chars
@@ -341,8 +343,22 @@ class ImplicitMapBuilder:
     ) -> Dict:
         """Assemble the Obsidian Canvas JSON structure."""
         nodes_json = []
+
+        all_lens = [len(note.get("title", "")) for note in notes.values()]
+        min_len = min(all_lens) if all_lens else 0
+        max_len = max(all_lens) if all_lens else 1
+        min_h, max_h = self.node_height_range
+
         for nid, note in notes.items():
             x, y = coords.get(nid, (0.0, 0.0))
+
+            title_len = len(note.get("title", ""))
+            if max_len > min_len:
+                ratio = (title_len - min_len) / (max_len - min_len)
+                height = min_h + ratio * (max_h - min_h)
+            else:
+                height = self.node_size[1]
+
             node_obj = {
                 "id": nid,
                 "type": "file",
@@ -350,7 +366,7 @@ class ImplicitMapBuilder:
                 "x": x,
                 "y": y,
                 "width": self.node_size[0],
-                "height": self.node_size[1],
+                "height": height,
             }
             nodes_json.append(node_obj)
         edges_json = []

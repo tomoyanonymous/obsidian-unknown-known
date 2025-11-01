@@ -1,5 +1,5 @@
 [project]
-name = "implicit-map"
+name = "obsidian-unknown-knowns"
 version = "0.1.0"
 description = "Generate a semantic 'implicit knowledge' canvas map from an Obsidian vault."
 readme = "README.md"
@@ -30,9 +30,10 @@ dev = [
 ]
 
 # Define an entry point for the CLI. Installing the package and running
-# `implicit-map` will execute the main function in `implicit_map/cli.py`.
+# `obsidian-unknown-knowns` will execute the main function in `implicit_map/cli.py`.
 [project.scripts]
-implicit-map = "implicit_map.cli:main"
+obsidian-unknown-knowns = "implicit_map.cli:main"
 
 [tool.uv]
-# Additional uv configuration can be placed here if needed in the future.
+# Ensure this project is installed as a package so console scripts are available
+package = true

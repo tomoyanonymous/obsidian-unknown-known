@@ -1,6 +1,6 @@
-# obsidian-implicit-map
+# obsidian-unknown-knowns
 
-`obsidian-implicit-map` is a tool that builds an "implicit knowledge map" from an
+`obsidian-unknown-knowns` is a tool that builds an "implicit knowledge map" from an
 Obsidian vault. It reads all your markdown notes, computes sentence
 embeddings to capture semantic similarity, finds pairs of notes that are not
 explicitly linked via wikilinks but are meaningfully related, arranges
@@ -29,8 +29,8 @@ dependencies. To set up the environment and install the project, run:
 
 ```bash
 # Clone the repository (once you've created it on GitHub).
-git clone https://github.com/yourusername/implicit-map.git
-cd implicit-map
+git clone https://github.com/yourusername/obsidian-unknown-knowns.git
+cd obsidian-unknown-knowns
 
 # Sync dependencies. This will create a virtual environment and
 # install all required packages defined in `pyproject.toml`.
@@ -50,7 +50,7 @@ To run the CLI:
 uv pip install .[dev]
 
 # Run the CLI to generate a canvas from your vault
-uv run implicit-map --vault /path/to/your/vault --out implicit-map.canvas
+uv run obsidian-unknown-knowns --vault /path/to/your/vault --out obsidian-unknown-knowns.canvas
 ```
 
 ## Usage
@@ -59,14 +59,14 @@ Once installed, run the CLI with the path to your Obsidian vault and an
 output path for the generated canvas:
 
 ```bash
-uv run implicit-map --vault ./path/to/vault --out ./implicit-map.canvas
+uv run obsidian-unknown-knowns --vault ./path/to/vault --out ./obsidian-unknown-knowns.canvas
 ```
 
 Options include:
 
 - `--vault`: The root directory of your Obsidian vault (required).
 - `--out`: The file path for the generated `.canvas` file (default
-  `implicit-map.canvas`).
+  `obsidian-unknown-knowns.canvas`).
 - `--top-k`: How many similar-but-not-linked neighbors to consider for
   each note when building edges (default is 5).
 - `--model`: Name of the sentence-transformers model to use for

@@ -5,7 +5,7 @@ implicit knowledge map generator directly from the command line. The
 CLI accepts arguments such as the vault directory, output file path,
 and other optional parameters, instantiates an :class:`ImplicitMapBuilder`,
 and triggers the map generation. When installed via pip or uv, this
-module is exposed as the `implicit-map` console script defined in
+module is exposed as the `obsidian-unknown-knowns` console script defined in
 pyproject.toml.
 """
 
@@ -15,7 +15,7 @@ from .builder import ImplicitMapBuilder
 
 
 def main() -> None:
-    """Entry point for the implicit-map CLI."""
+    """Entry point for the obsidian-unknown-knowns CLI."""
     parser = argparse.ArgumentParser(
         description="Generate an implicit semantic map (.canvas) from an Obsidian vault."
     )
@@ -26,13 +26,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--out",
-        default="implicit-map.canvas",
-        help="Path to the output canvas file (defaults to implicit-map.canvas).",
+        default="obsidian-unknown-knowns.canvas",
+        help="Path to the output canvas file (defaults to obsidian-unknown-knowns.canvas).",
     )
     parser.add_argument(
         "--top-k",
         type=int,
-        default=5,
+        default=3,
         help="Number of nearest neighbors to consider for each note.",
     )
     parser.add_argument(
