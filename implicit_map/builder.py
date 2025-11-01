@@ -74,26 +74,32 @@ class ImplicitMapBuilder:
     def __init__(
         self,
         vault_dir: str,
-        top_k: int = 3,
+        top_k: int = 5,
         node_size: Tuple[int, int] = (250, 60),
         random_state: int = 42,
         max_chars: int = 4000,
+        min_chars: int = 100,
         model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
         max_nodes: int | None = 100,
         exclude_dirs: set | None = None,
-        umap_min_dist: float = 0.95,
+        umap_min_dist: float = 0.3,
         edge_color: str | None = "2",
+        similarity_threshold_min: float = 0.7,
+        similarity_threshold_max: float = 0.9,
     ) -> None:
         self.vault_dir = os.path.abspath(vault_dir)
         self.top_k = top_k
         self.node_size = node_size
         self.random_state = random_state
         self.max_chars = max_chars
+        self.min_chars = min_chars
         self.model = SentenceTransformer(model_name)
         self.max_nodes = max_nodes
         self.exclude_dirs = exclude_dirs or {"node_modules", ".git", ".obsidian"}
         self.umap_min_dist = umap_min_dist
         self.edge_color = edge_color
+        self.similarity_threshold_min = similarity_threshold_min
+        self.similarity_threshold_max = similarity_threshold_max
 
     # ---------- Vault scanning and wikilink extraction ----------
 
@@ -169,6 +175,10 @@ class ImplicitMapBuilder:
                 relative = os.path.relpath(full_path, self.vault_dir).replace("\\", "/")
                 with open(full_path, "r", encoding="utf-8", errors="ignore") as fh:
                     text = fh.read()
+
+                if len(text) < self.min_chars:
+                    continue
+
                 links = set(self._extract_wikilinks(text))
                 canonical_id = self._normalize_note_name(relative)
                 truncated = text[: self.max_chars]
