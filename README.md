@@ -1,6 +1,6 @@
-# implicit-map
+# obsidian-implicit-map
 
-`implicit-map` is a tool that builds an "implicit knowledge map" from an
+`obsidian-implicit-map` is a tool that builds an "implicit knowledge map" from an
 Obsidian vault. It reads all your markdown notes, computes sentence
 embeddings to capture semantic similarity, finds pairs of notes that are not
 explicitly linked via wikilinks but are meaningfully related, arranges
@@ -35,7 +35,17 @@ cd implicit-map
 # Sync dependencies. This will create a virtual environment and
 # install all required packages defined in `pyproject.toml`.
 uv sync
+```
 
+**Note for macOS users:** If the `uv sync` command fails while installing `umap-learn`, you may need to install `llvm@20`. If you are using Homebrew, you can install it with the following command:
+```bash
+brew install llvm@20
+CMAKE_PREFIX_PATH="/opt/homebrew/opt/llvm@20" uv sync
+```
+
+
+To run the CLI:
+```bash
 # Optionally install development dependencies:
 uv pip install .[dev]
 

@@ -9,7 +9,7 @@ authors = [
 ]
 
 # Specify the minimum Python version.
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 
 # Core dependencies required to run the project. These include numerical
 # libraries, dimensionality reduction tools, and the transformer model for
