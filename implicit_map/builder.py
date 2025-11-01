@@ -65,16 +65,24 @@ class ImplicitMapBuilder:
     model_name: str, optional
         The name of the sentence-transformers model to use for
         embeddings. Defaults to "sentence-transformers/all-MiniLM-L6-v2".
+    max_nodes: int, optional
+        The maximum number of nodes to include in the generated canvas.
+        If the vault contains more notes, only the most central notes
+        will be kept. Defaults to 100.
     """
 
     def __init__(
         self,
         vault_dir: str,
-        top_k: int = 5,
-        node_size: Tuple[int, int] = (300, 200),
+        top_k: int = 3,
+        node_size: Tuple[int, int] = (250, 60),
         random_state: int = 42,
         max_chars: int = 4000,
         model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+        max_nodes: int | None = 100,
+        exclude_dirs: set | None = None,
+        umap_min_dist: float = 0.95,
+        edge_color: str | None = "2",
     ) -> None:
         self.vault_dir = os.path.abspath(vault_dir)
         self.top_k = top_k
@@ -82,6 +90,10 @@ class ImplicitMapBuilder:
         self.random_state = random_state
         self.max_chars = max_chars
         self.model = SentenceTransformer(model_name)
+        self.max_nodes = max_nodes
+        self.exclude_dirs = exclude_dirs or {"node_modules", ".git", ".obsidian"}
+        self.umap_min_dist = umap_min_dist
+        self.edge_color = edge_color
 
     # ---------- Vault scanning and wikilink extraction ----------
 
@@ -147,7 +159,9 @@ class ImplicitMapBuilder:
             metadata and content.
         """
         notes: Dict[str, Dict] = {}
-        for root, _, files in os.walk(self.vault_dir):
+        for root, dirs, files in os.walk(self.vault_dir):
+            # Exclude specified directories
+            dirs[:] = [d for d in dirs if d not in self.exclude_dirs]
             for filename in files:
                 if not filename.endswith(".md"):
                     continue
@@ -261,7 +275,11 @@ class ImplicitMapBuilder:
         try:
             import umap  # type: ignore
 
-            reducer = umap.UMAP(n_components=2, random_state=self.random_state)
+            reducer = umap.UMAP(
+                n_components=2,
+                random_state=self.random_state,
+                min_dist=self.umap_min_dist,
+            )
             coords = reducer.fit_transform(vecs)
             return coords
         except Exception:
@@ -289,15 +307,15 @@ class ImplicitMapBuilder:
         xs = raw2d[:, 0]
         ys = raw2d[:, 1]
 
-        def normalize(arr: np.ndarray, scale: float = 500.0) -> np.ndarray:
+        def normalize(arr: np.ndarray, scale: float = 1500.0) -> np.ndarray:
             lo = float(np.min(arr))
             hi = float(np.max(arr))
             if math.isclose(lo, hi):
                 return np.zeros_like(arr)
             return (arr - lo) / (hi - lo) * (2 * scale) - scale
 
-        norm_x = normalize(xs, scale=500.0)
-        norm_y = normalize(ys, scale=500.0)
+        norm_x = normalize(xs, scale=2500.0)
+        norm_y = normalize(ys, scale=2500.0)
         coords: Dict[str, Tuple[float, float]] = {}
         for nid, x, y in zip(note_ids, norm_x, norm_y):
             coords[nid] = (float(x), float(y))
@@ -316,7 +334,7 @@ class ImplicitMapBuilder:
         for nid, note in notes.items():
             x, y = coords.get(nid, (0.0, 0.0))
             node_obj = {
-                "id": f"note://{nid}",
+                "id": nid,
                 "type": "file",
                 "file": note["path"],  # relative to vault
                 "x": x,
@@ -326,14 +344,19 @@ class ImplicitMapBuilder:
             }
             nodes_json.append(node_obj)
         edges_json = []
+        edge_id_counter = 0
         for a, b, score in edges:
-            edges_json.append(
-                {
-                    "fromNode": f"note://{a}",
-                    "toNode": f"note://{b}",
-                    "label": f"semantic-near (cos={score:.2f}, not linked yet)",
-                }
-            )
+            edge_data = {
+                "id": f"edge_{edge_id_counter}",
+                "fromNode": a,
+                "toNode": b,
+            }
+            if self.edge_color:
+                edge_data["color"] = self.edge_color
+            # if self.show_edge_labels:
+            #     edge_data["label"] = f"semantic-near (cos={score:.2f}, not linked yet)"
+            edges_json.append(edge_data)
+            edge_id_counter += 1
         return {"nodes": nodes_json, "edges": edges_json}
 
     # ---------- Top-level API ----------
@@ -359,15 +382,43 @@ class ImplicitMapBuilder:
         notes = self.load_vault()
         if len(notes) == 0:
             raise RuntimeError("No markdown files found in the provided vault.")
+
         embeddings = self.embed_notes(notes)
-        coords = self.compute_layout(embeddings)
         cand_edges = self.build_candidate_edges(notes, embeddings)
-        canvas_json = self.build_canvas_json(notes, coords, cand_edges)
+
+        # Filter out nodes that have no edges
+        nodes_with_edges = set()
+        for a, b, _ in cand_edges:
+            nodes_with_edges.add(a)
+            nodes_with_edges.add(b)
+
+        # If max_nodes is specified, further filter by edge count
+        if self.max_nodes is not None and len(nodes_with_edges) > self.max_nodes:
+            edge_counts = {nid: 0 for nid in nodes_with_edges}
+            for a, b, _ in cand_edges:
+                edge_counts[a] += 1
+                edge_counts[b] += 1
+            
+            # Sort nodes by edge count descending
+            sorted_nodes = sorted(nodes_with_edges, key=lambda nid: edge_counts[nid], reverse=True)
+            
+            # Keep only the top N nodes
+            final_node_ids = set(sorted_nodes[:self.max_nodes])
+        else:
+            final_node_ids = nodes_with_edges
+
+        # Filter notes, embeddings, and edges to the final set of nodes
+        final_notes = {nid: notes[nid] for nid in final_node_ids}
+        final_embeddings = {nid: embeddings[nid] for nid in final_node_ids}
+        final_edges = [(a, b, s) for a, b, s in cand_edges if a in final_node_ids and b in final_node_ids]
+
+        coords = self.compute_layout(final_embeddings)
+        canvas_json = self.build_canvas_json(final_notes, coords, final_edges)
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as fh:
             json.dump(canvas_json, fh, ensure_ascii=False, indent=2)
         return {
-            "notes": len(notes),
-            "edges": len(cand_edges),
+            "notes": len(final_notes),
+            "edges": len(final_edges),
             "output": output_path,
         }

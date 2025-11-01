@@ -40,11 +40,32 @@ def main() -> None:
         default="sentence-transformers/all-MiniLM-L6-v2",
         help="SentenceTransformer model to use for embeddings.",
     )
+    parser.add_argument(
+        "--max-nodes",
+        type=int,
+        default=100,
+        help="Maximum number of nodes to include in the map.",
+    )
+    parser.add_argument(
+        "--exclude-dirs",
+        nargs="+",
+        default=["node_modules", ".git", ".obsidian"],
+        help="Directories to exclude from scanning.",
+    )
+    parser.add_argument(
+        "--umap-min-dist",
+        type=float,
+        default=0.3,
+        help="UMAP min_dist parameter to control node spacing.",
+    )
     args = parser.parse_args()
     builder = ImplicitMapBuilder(
         vault_dir=args.vault,
         top_k=args.top_k,
         model_name=args.model,
+        max_nodes=args.max_nodes,
+        exclude_dirs=set(args.exclude_dirs),
+        umap_min_dist=args.umap_min_dist,
     )
     result = builder.build_canvas_file(args.out)
     print(
